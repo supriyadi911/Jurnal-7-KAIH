@@ -1728,6 +1728,13 @@
                 if (savedData) {
                     try {
                         this.data = JSON.parse(savedData);
+                        if (Array.isArray(this.data)) {
+                            this.data.forEach(item => {
+                                if (item && item.identitas && item.identitas.nis !== undefined) {
+                                    item.identitas.nis = this.cleanNis(item.identitas.nis, item.identitas.nama, item.identitas.kelas);
+                                }
+                            });
+                        }
                     } catch(e) {
                         this.data = [];
                     }
@@ -1753,7 +1760,12 @@
 
                 const savedProfile = localStorage.getItem('kaih_profile');
                 if (savedProfile) {
-                    try { this.profile = JSON.parse(savedProfile); } catch(e){}
+                    try {
+                        this.profile = JSON.parse(savedProfile);
+                        if (this.profile && this.profile.nis) {
+                            this.profile.nis = this.cleanNis(this.profile.nis, this.profile.nama, this.profile.kelas);
+                        }
+                    } catch(e){}
                 }
             },
 
@@ -1992,9 +2004,39 @@
                 return String(str).toUpperCase().replace(/^(KELAS|KLS)\s*/i, '').replace(/\s+/g, '').trim();
             },
 
-            cleanNis(str) {
-                if (!str) return '';
-                return String(str).replace(/['"`’]/g, '').trim();
+            cleanNis(str, nama = '', kelas = '') {
+                if (str === null || str === undefined) return '';
+                const raw = String(str).replace(/['"`’]/g, '').trim();
+                if (!raw) return '';
+
+                if (Array.isArray(this.masterSiswa) && this.masterSiswa.length > 0) {
+                    const exact = this.masterSiswa.find(s => String(s.nisn).trim() === raw);
+                    if (exact) return String(exact.nisn).trim();
+
+                    const strippedRaw = raw.replace(/^0+/, '');
+                    if (strippedRaw) {
+                        const candidates = this.masterSiswa.filter(s => String(s.nisn).trim().replace(/^0+/, '') === strippedRaw);
+                        if (candidates.length === 1) {
+                            return String(candidates[0].nisn).trim();
+                        }
+                        if (candidates.length > 1) {
+                            const cleanNm = this.cleanName(nama);
+                            const cleanKls = this.cleanClass(kelas);
+                            const matched = candidates.find(s =>
+                                (cleanNm && this.cleanName(s.nama) === cleanNm) ||
+                                (cleanKls && this.cleanClass(s.kelas) === cleanKls)
+                            ) || candidates[0];
+                            return String(matched.nisn).trim();
+                        }
+                    }
+                }
+
+                // Fallback untuk NISN 10 digit berawalan 0 yang terpotong menjadi 9 digit di database
+                if (/^[012]\d{8}$/.test(raw)) {
+                    return '0' + raw;
+                }
+
+                return raw;
             },
 
             formatDateOnly(dateStr) {
@@ -2032,8 +2074,8 @@
 
                 const id = d['ID Laporan'] || d['ID'] || d.id || Date.now().toString() + Math.random().toString(36).substring(2, 5);
                 const nama = this.cleanName(d['Nama Siswa'] || d['Nama'] || findValue(['nama siswa', 'nama']));
-                const nis = this.cleanNis(d['NISN'] || d['NIS'] || findValue(['nisn', 'nis']));
                 const kelas = this.cleanClass(d['Kelas'] || findValue(['kelas']));
+                const nis = this.cleanNis(d['NISN'] || d['NIS'] || findValue(['nisn', 'nis']), nama, kelas);
                 const sekolah = d['Sekolah'] || this.settings.namaSekolah || '-';
                 const tanggal = this.normalizeDate(d['Tanggal Laporan'] || d['Tanggal'] || findValue(['tanggal laporan', 'tanggal']));
                 const guru = d['Wali Kelas / Guru'] || d['Guru'] || findValue(['wali kelas', 'guru']);
@@ -2376,12 +2418,13 @@
             },
 
             formatGASPayload(reportObj) {
+                const cleanNisn = this.cleanNis(reportObj.identitas.nis, reportObj.identitas.nama, reportObj.identitas.kelas);
                 const payloadData = {
                     "Waktu Pengiriman": reportObj.timestamp,
                     "Tanggal Laporan": reportObj.identitas.tanggal,
                     "Nama Siswa": reportObj.identitas.nama,
-                    // PERBAIKAN: Menghapus "'" + agar tidak terjadi kutip ganda
-                    "NISN": reportObj.identitas.nis, 
+                    // Prefix kutip tunggal setelah dibersihkan agar Google Sheets menyimpan sebagai teks (0 di awal tidak hilang & tidak terjadi kutip ganda)
+                    "NISN": cleanNisn ? "'" + cleanNisn : "",
                     "Kelas": reportObj.identitas.kelas,
                     "Wali Kelas / Guru": reportObj.identitas.guru,
                     "Persentase (%)": reportObj.persentase + "%",
@@ -2411,12 +2454,12 @@
                 
                 const now = new Date();
                 const pad = n => String(n).padStart(2, '0');
-                const localTimestamp = `${now.getFullYear()}-${pad(now.getMonth()+1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-
+                const rawNama = document.getElementById('inp-nama').value.trim();
+                const rawKelas = document.getElementById('inp-kelas').value.trim();
                 const identitas = {
-                    nama: document.getElementById('inp-nama').value.trim(),
-                    nis: document.getElementById('inp-nis').value.trim(),
-                    kelas: document.getElementById('inp-kelas').value.trim(),
+                    nama: rawNama,
+                    nis: this.cleanNis(document.getElementById('inp-nis').value.trim(), rawNama, rawKelas),
+                    kelas: rawKelas,
                     sekolah: this.settings.namaSekolah || '-',
                     tanggal: document.getElementById('inp-tanggal').value,
                     guru: document.getElementById('inp-guru').value.trim(),
